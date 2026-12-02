@@ -1,16 +1,17 @@
 use std::{
-    io::Read,
-    net::{self, TcpListener},
-    thread,
+    io::{BufRead, BufReader, Read}, net::{self, TcpListener}, thread,
 };
 
 async fn handle_client(mut stream: net::TcpStream) {
     let thread_id = thread::current().id();
     println!("New connection on thread: {:?}...", thread_id);
 
+    let mut reader = BufReader::new(stream);
+    let mut lines = String::new();
+
     loop {
-        let mut buff: [u8; 100] = [0; 100];
-        match stream.read(&mut buff) {
+        lines.clear();
+        match reader.read_line(&mut lines) {
             Ok(0) => {
                 //0 bytes read, meaning client close connection
                 println!("Connection closed.");
@@ -18,7 +19,7 @@ async fn handle_client(mut stream: net::TcpStream) {
             }
             Ok(n) => {
                 // some bytes read, interpret it
-                print!("{:?}: {}", thread_id, String::from_utf8_lossy(&buff));
+                print!("{:?}: {}", thread_id, &lines);
                 continue;
             }
             Err(e) => {
