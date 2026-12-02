@@ -1,8 +1,13 @@
 use std::{
-    io::{BufRead, BufReader, Read}, net::{self, TcpListener}, thread,
+    io::Read,
+    net::{self},
+    thread,
 };
 
-async fn handle_client(mut stream: net::TcpStream) {
+use tokio::io::{BufReader, ReadBuf};
+use tokio::{io::AsyncBufReadExt, net::TcpListener};
+
+async fn handle_client(mut stream: tokio::net::TcpStream) {
     let thread_id = thread::current().id();
     println!("New connection on thread: {:?}...", thread_id);
 
@@ -11,7 +16,7 @@ async fn handle_client(mut stream: net::TcpStream) {
 
     loop {
         lines.clear();
-        match reader.read_line(&mut lines) {
+        match reader.read_line(&mut lines).await {
             Ok(0) => {
                 //0 bytes read, meaning client close connection
                 println!("Connection closed.");
@@ -32,13 +37,15 @@ async fn handle_client(mut stream: net::TcpStream) {
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
-    let listener = TcpListener::bind("127.0.0.1:8080").unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
+        .await
+        .unwrap();
     println!("Server listening on: 127.0.0.1:8080");
 
     loop {
-        for stream_res in listener.incoming() {
-            let stream = stream_res.unwrap();
-            tokio::spawn(handle_client(stream));
-        }
+        let (stream, socketAddr) = listener.accept().await.unwrap();
+        println!("Accepted connection from {socketAddr}");
+
+        tokio::spawn(handle_client(stream));
     }
 }
