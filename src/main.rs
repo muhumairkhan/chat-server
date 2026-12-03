@@ -1,12 +1,13 @@
 use std::thread;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-async fn handle_client(mut stream: tokio::net::TcpStream) {
-    let thread_id = thread::current().id();
-    println!("New connection on thread: {:?}...", thread_id);
+async fn handle_client(stream: tokio::net::TcpStream, socket_addr: std::net::SocketAddr) {
+    println!("New connection on thread: {:?}...", thread::current().id());
 
-    let mut reader = BufReader::new(stream);
+    let (read_half, mut write_half) = stream.into_split();
+
+    let mut reader = BufReader::new(read_half);
     let mut lines = String::new();
 
     loop {
@@ -19,7 +20,12 @@ async fn handle_client(mut stream: tokio::net::TcpStream) {
             }
             Ok(n) => {
                 // some bytes read, interpret it
-                print!("{:?}: {}", thread_id, &lines);
+                print!("{:?}: {}", socket_addr,  &lines);
+    
+                // Write back the exact bytes received
+                let text = "Msg sent \n";
+                write_half.write_all(lines.as_bytes()).await.unwrap();
+                write_half.flush().await.unwrap();
                 continue;
             }
             Err(e) => {
@@ -39,6 +45,6 @@ async fn main() {
         let (stream, socket_addr) = listener.accept().await.unwrap();
         println!("Accepted connection from {socket_addr}");
 
-        tokio::spawn(handle_client(stream));
+        tokio::spawn(handle_client(stream, socket_addr));
     }
 }
