@@ -3,35 +3,62 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::broadcast::{self, Sender};
 
-async fn handle_client(stream: TcpStream, socket_addr: SocketAddr) {
+async fn handle_client(stream: TcpStream, socket_addr: SocketAddr, sender: Sender<String>) {
     println!(
         "New connection on thread: {:?}...",
         std::thread::current().id()
     );
+
+    let mut subscriber = sender.subscribe();
 
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let mut line = String::new();
 
     loop {
-        match read_client(&mut reader, &mut line, socket_addr).await {
-            Ok(Some(())) => {
-                if let Err(e) = write_client(&mut write_half, &line).await {
-                    println!("Write error: {e}");
-                    break;
+        // tokio select:
+        tokio::select! {
+            // either read msg from user -> and send that msg to channel
+            res1 =  read_client_msg(&mut reader, &mut line, socket_addr) => {
+                match res1 {
+                    Ok(Some(())) => {
+                        sender.send(line.clone()).unwrap();
+                    }
+                    Ok(None) => break, // Client closed connection (0 bytes)
+                    Err(e) => {
+                        println!("Read error: {e}");
+                        break;
+                    }
                 }
             }
-            Ok(None) => break, // Client closed connection (0 bytes)
-            Err(e) => {
-                println!("Read error: {e}");
-                break;
+
+            // or user receives msg via subscriber to main channel
+            // Do not `.await` here; `tokio::select!` expects an unpolled `Future`, not its resolved output.
+            res2 =  subscriber.recv() => {
+                match res2 {
+                    Ok(msg) => {
+                        //println!("New msg: {msg}");
+                        if let Err(e) = write_client(&mut write_half, &msg).await {
+                            println!("Write error: {e}");
+                            break;
+                        }
+                    },
+                    Err(RecvError::Lagged(num)) => {
+                        println!("Receiver lagged by: {num}");
+                    },
+                    Err(RecvError::Closed) => {
+                        println!("Connection closed.");
+                    }
+                }
             }
         }
     }
 }
 
-async fn read_client(
+async fn read_client_msg(
     reader: &mut BufReader<OwnedReadHalf>,
     line: &mut String,
     socket_addr: SocketAddr,
@@ -42,10 +69,7 @@ async fn read_client(
             println!("Connection closed.");
             Ok(None)
         }
-        _ => {
-            print!("{:?}: {}", socket_addr, line);
-            Ok(Some(()))
-        }
+        _ => Ok(Some(())),
     }
 }
 
@@ -60,10 +84,12 @@ async fn main() {
     let listener = TcpListener::bind("127.0.0.1:8080").await.unwrap();
     println!("Server listening on: 127.0.0.1:8080");
 
+    let (snd, mut rcv) = broadcast::channel::<String>(15);
+
     loop {
         let (stream, socket_addr) = listener.accept().await.unwrap();
         println!("Accepted connection from {socket_addr}");
 
-        tokio::spawn(handle_client(stream, socket_addr));
+        tokio::spawn(handle_client(stream, socket_addr, snd.clone()));
     }
 }
