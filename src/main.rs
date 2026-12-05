@@ -1,39 +1,58 @@
-use std::thread;
-use tokio::io::{AsyncBufReadExt, BufReader, AsyncWriteExt};
+use std::net::SocketAddr;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-async fn handle_client(stream: tokio::net::TcpStream, socket_addr: std::net::SocketAddr) {
-    println!("New connection on thread: {:?}...", thread::current().id());
+async fn handle_client(stream: TcpStream, socket_addr: SocketAddr) {
+    println!(
+        "New connection on thread: {:?}...",
+        std::thread::current().id()
+    );
 
     let (read_half, mut write_half) = stream.into_split();
-
     let mut reader = BufReader::new(read_half);
-    let mut lines = String::new();
+    let mut line = String::new();
 
     loop {
-        lines.clear();
-        match reader.read_line(&mut lines).await {
-            Ok(0) => {
-                //0 bytes read, meaning client close connection
-                println!("Connection closed.");
-                break;
+        match read_client(&mut reader, &mut line, socket_addr).await {
+            Ok(Some(())) => {
+                if let Err(e) = write_client(&mut write_half, &line).await {
+                    println!("Write error: {e}");
+                    break;
+                }
             }
-            Ok(n) => {
-                // some bytes read, interpret it
-                print!("{:?}: {}", socket_addr,  &lines);
-    
-                // Write back the exact bytes received
-                let text = "Msg sent \n";
-                write_half.write_all(lines.as_bytes()).await.unwrap();
-                write_half.flush().await.unwrap();
-                continue;
-            }
+            Ok(None) => break, // Client closed connection (0 bytes)
             Err(e) => {
-                println!("Error: {e}");
+                println!("Read error: {e}");
                 break;
             }
         }
     }
+}
+
+async fn read_client(
+    reader: &mut BufReader<OwnedReadHalf>,
+    line: &mut String,
+    socket_addr: SocketAddr,
+) -> std::io::Result<Option<()>> {
+    line.clear();
+    match reader.read_line(line).await? {
+        0 => {
+            println!("Connection closed.");
+            Ok(None)
+        }
+        _ => {
+            print!("{:?}: {}", socket_addr, line);
+            Ok(Some(()))
+        }
+    }
+}
+
+async fn write_client(write_half: &mut OwnedWriteHalf, data: &str) -> std::io::Result<()> {
+    write_half.write_all(data.as_bytes()).await?;
+    write_half.flush().await?;
+    Ok(())
 }
 
 #[tokio::main(flavor = "multi_thread")]
