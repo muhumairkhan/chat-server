@@ -64,7 +64,14 @@ async fn read_client_msg(
     socket_addr: SocketAddr,
 ) -> std::io::Result<Option<()>> {
     line.clear();
-    match reader.read_line(line).await? {
+
+    // BUG: `read_line` isn't cancel safe. If `recv()` wins the `select!`, the read
+    // is dropped mid-line and `line.clear()` discards the partial data.
+    // Repro: (printf 'hel'; sleep 5; printf 'lo\n') | nc 127.0.0.1 8080
+    //        then send a message from another client during the pause -> "lo", not "hello".
+    // Fix: use `lines.next_line()` (cancel safe) instead.
+
+match reader.read_line(line).await? {
         0 => {
             println!("Connection closed.");
             Ok(None)
@@ -93,3 +100,16 @@ async fn main() {
         tokio::spawn(handle_client(stream, socket_addr, snd.clone()));
     }
 }
+
+
+// TODO:
+
+// BUG: `read_line` isn't cancel safe. If `recv()` wins the `select!`, the read is
+//      dropped mid-line and `line.clear()` discards the partial data.
+//      Repro: (printf 'hel'; sleep 5; printf 'lo\n') | nc 127.0.0.1 8080
+//      then message from another client during the pause -> "lo", not "hello".
+//      Fix: `lines.next_line()` (cancel safe); re-add '\n' when writing.
+// BUG: `RecvError::Closed` doesn't break -> would busy-loop. Add `break`.
+// NOTE: `send(...).unwrap()` will fail once no receiver exists (step 4); use `let _ =`.
+// NOTE: no sender label; prefix with `socket_addr` to see who spoke.
+// CLEANUP: unused imports (AsyncBufRead, TryRecvError), `mut rcv`, unused `socket_addr` arg.
