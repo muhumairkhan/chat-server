@@ -10,6 +10,9 @@ async fn main() {
 
     let (snd, _) = broadcast::channel::<String>(15);
 
+
+                
+
     loop {
         tokio::select! {
 
@@ -26,9 +29,20 @@ async fn main() {
 
                 watch_tx.send(ServerState::ShutDown).unwrap();
                 println!("Server shutting down..");
+                //allow all clients to receive msg
+                tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
                 break;
             }
 
         }
     }
 }
+
+
+// ISSUE: goodbye reaches only one client on Ctrl+C.
+// CAUSE: after `watch_tx.send(...)`, `main` breaks and returns, so the runtime
+//        shuts down and cancels all spawned client tasks, some before they write.
+// CONFIRM: add `sleep(1s)` before returning from main (diagnosis only, not a fix).
+// FIX: keep tasks in a `JoinSet` (`set.spawn(handle_client(..))`), then after the
+//      loop wait for them, with a timeout so one stuck client can't hang shutdown:
+//      `timeout(Duration::from_secs(5), async { while set.join_next().await.is_some() {} }).await`

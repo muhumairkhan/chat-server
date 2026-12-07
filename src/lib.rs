@@ -80,7 +80,7 @@ pub async fn handle_client(
                         }
                     }
                     // sender dropped: nobody can signal anymore, so leave
-                    Err(_) => break, 
+                    Err(_) => break,
                 }
             }
         }
