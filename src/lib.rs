@@ -1,12 +1,23 @@
-
 use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
+use tokio::sync::broadcast::Sender;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::broadcast::{Sender};
+use tokio::sync::watch;
 
-pub async fn handle_client(stream: TcpStream, socket_addr: SocketAddr, sender: Sender<String>) {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ServerState {
+    Running,
+    ShutDown,
+}
+
+pub async fn handle_client(
+    stream: TcpStream,
+    socket_addr: SocketAddr,
+    sender: Sender<String>,
+    mut watch_rcv: watch::Receiver<ServerState>,
+) -> Result<(), ()> {
     println!(
         "New connection on thread: {:?}...",
         std::thread::current().id()
@@ -58,8 +69,22 @@ pub async fn handle_client(stream: TcpStream, socket_addr: SocketAddr, sender: S
                     }
                 }
             }
+
+            // listent for ctrl + c to close connection
+            res3 = watch_rcv.changed() => {
+                if res3.is_ok() {
+                    let current = watch_rcv.borrow_and_update().clone();
+
+                    if current == ServerState::ShutDown {
+                        write_client(&mut write_half, "Server shutdown").await.unwrap();
+                        break;
+                    }
+                }
+            }
         }
     }
+
+    Ok(())
 }
 
 async fn write_client(write_half: &mut OwnedWriteHalf, data: &str) -> std::io::Result<()> {
