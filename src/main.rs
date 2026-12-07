@@ -1,10 +1,9 @@
-use std::fs::read;
 use std::net::SocketAddr;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self, Sender};
 
 async fn handle_client(stream: TcpStream, socket_addr: SocketAddr, sender: Sender<String>) {
@@ -28,7 +27,7 @@ async fn handle_client(stream: TcpStream, socket_addr: SocketAddr, sender: Sende
             res1 =  line.next_line() => {
                 match res1 {
                     Ok(Some(msg)) => {
-                        sender.send(msg).unwrap();
+                        sender.send(format!("{socket_addr}: {msg} \n")).unwrap();
                     }
                     Ok(None) => break, // Client closed connection (0 bytes)
                     Err(e) => {
@@ -51,9 +50,11 @@ async fn handle_client(stream: TcpStream, socket_addr: SocketAddr, sender: Sende
                     },
                     Err(RecvError::Lagged(num)) => {
                         println!("Receiver lagged by: {num}");
+                        continue;
                     },
                     Err(RecvError::Closed) => {
                         println!("Connection closed.");
+                        break;
                     }
                 }
             }
@@ -81,9 +82,3 @@ async fn main() {
         tokio::spawn(handle_client(stream, socket_addr, snd.clone()));
     }
 }
-
-// TODO:
-// BUG: `RecvError::Closed` doesn't break -> would busy-loop. Add `break`.
-// NOTE: `send(...).unwrap()` will fail once no receiver exists (step 4); use `let _ =`.
-// NOTE: no sender label; prefix with `socket_addr` to see who spoke.
-// CLEANUP: unused imports (AsyncBufRead, TryRecvError), `mut rcv`, unused `socket_addr` arg.
