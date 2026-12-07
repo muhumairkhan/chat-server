@@ -72,13 +72,15 @@ pub async fn handle_client(
 
             // listent for ctrl + c to close connection
             res3 = watch_rcv.changed() => {
-                if res3.is_ok() {
-                    let current = watch_rcv.borrow_and_update().clone();
-
-                    if current == ServerState::ShutDown {
-                        write_client(&mut write_half, "Server shutdown").await.unwrap();
-                        break;
+                match res3 {
+                    Ok(()) => {
+                        if *watch_rcv.borrow_and_update() == ServerState::ShutDown {
+                            let _ = write_client(&mut write_half, "Server shutdown\n").await;
+                            break;
+                        }
                     }
+                    // sender dropped: nobody can signal anymore, so leave
+                    Err(_) => break, 
                 }
             }
         }
