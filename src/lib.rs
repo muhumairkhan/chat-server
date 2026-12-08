@@ -2,9 +2,9 @@ use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
-use tokio::sync::broadcast::Sender;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::watch;
+use tokio::sync::broadcast::{self, Sender};
+use tokio::sync::{mpsc, watch};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ServerState {
@@ -12,11 +12,52 @@ pub enum ServerState {
     ShutDown,
 }
 
+#[derive(Clone, PartialEq, Debug)]
+pub enum Command {
+    Say { text: String },
+}
+
+#[derive(Debug)]
+pub struct ChatClient {
+    pub cmd_tx: mpsc::Sender<Command>,
+}
+
+impl ChatClient {
+    async fn say(&self, text: String) {
+        self.cmd_tx.send(Command::Say { text }).await.unwrap();
+    }
+}
+
+pub async fn run_chat_server(
+    mut cmd_rcv: mpsc::Receiver<Command>,
+    chat_tx: broadcast::Sender<String>,
+) {
+    loop {
+        // listen to commands sent by clients
+        match cmd_rcv.recv().await {
+            Some(cmd) => {
+                // handle command
+                match cmd {
+                    Command::Say { text } => {
+                        // send chat msg to all other client subscribers
+                        // of broadcast channel
+                        chat_tx.send(format!("{text}\n")).unwrap();
+                    }
+                }
+            }
+            None => {
+                // no command received
+            }
+        }
+    }
+}
+
 pub async fn handle_client(
     stream: TcpStream,
     socket_addr: SocketAddr,
     sender: Sender<String>,
     mut watch_rcv: watch::Receiver<ServerState>,
+    client: ChatClient,
 ) -> Result<(), ()> {
     println!(
         "New connection on thread: {:?}...",
@@ -38,7 +79,13 @@ pub async fn handle_client(
             res1 =  line.next_line() => {
                 match res1 {
                     Ok(Some(msg)) => {
-                        sender.send(format!("{socket_addr}: {msg}\n")).unwrap();
+                        // msg will be sent by actor when prompted by command
+                        // sender.send(format!("{socket_addr}: {msg}\n")).unwrap();
+
+                        // send Say command defined via mpsc Sender
+                        // defined inside ChatClient struct
+                        // will be received by actor (cmd_rcv)
+                        client.say(format!("{socket_addr}: {msg}\n")).await;
                     }
                     Ok(None) => break, // Client closed connection (0 bytes)
                     Err(e) => {

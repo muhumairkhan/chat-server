@@ -1,18 +1,24 @@
-use chat_server::{ServerState, handle_client};
+use chat_server::{ChatClient, Command, ServerState, handle_client, run_chat_server};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
     let listener = TcpListener::bind("127.0.0.1:8080").await.unwrap();
+
+    // watch channel for checking ctrl+c
     let (watch_tx, watch_rcv) = watch::channel(ServerState::Running);
+
+    // broadcast channel for clients to send and receive msgs (receiver is subscribed to chat_tx)
+    let (chat_tx, _) = broadcast::channel::<String>(15);
+
+    // mpsc channel for multple producer (clients) to send cmds to single consumer (actor)
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(15);
+
+    //spawn chat server for listening to commands
+    tokio::spawn(run_chat_server(cmd_rx, chat_tx.clone()));
+
     println!("Server listening on: 127.0.0.1:8080");
-
-    let (snd, _) = broadcast::channel::<String>(15);
-
-
-                
-
     loop {
         tokio::select! {
 
@@ -21,7 +27,9 @@ async fn main() {
                 println!("Accepted connection from {socket_addr}");
 
                 let watch_rcv2 = watch_rcv.clone();
-                tokio::spawn(handle_client(stream, socket_addr, snd.clone(), watch_rcv2));
+                let client = ChatClient { cmd_tx: cmd_tx.clone()};
+
+                tokio::spawn(handle_client(stream, socket_addr, chat_tx.clone(), watch_rcv2, client));
             }
 
             res2 = tokio::signal::ctrl_c() => {
@@ -38,11 +46,10 @@ async fn main() {
     }
 }
 
-
-// ISSUE: goodbye reaches only one client on Ctrl+C.
-// CAUSE: after `watch_tx.send(...)`, `main` breaks and returns, so the runtime
-//        shuts down and cancels all spawned client tasks, some before they write.
-// CONFIRM: add `sleep(1s)` before returning from main (diagnosis only, not a fix).
-// FIX: keep tasks in a `JoinSet` (`set.spawn(handle_client(..))`), then after the
-//      loop wait for them, with a timeout so one stuck client can't hang shutdown:
-//      `timeout(Duration::from_secs(5), async { while set.join_next().await.is_some() {} }).await`
+// // ISSUE: goodbye reaches only one client on Ctrl+C.
+// // CAUSE: after `watch_tx.send(...)`, `main` breaks and returns, so the runtime
+// //        shuts down and cancels all spawned client tasks, some before they write.
+// // CONFIRM: add `sleep(1s)` before returning from main (diagnosis only, not a fix).
+// // FIX: keep tasks in a `JoinSet` (`set.spawn(handle_client(..))`), then after the
+// //      loop wait for them, with a timeout so one stuck client can't hang shutdown:
+// //      `timeout(Duration::from_secs(5), async { while set.join_next().await.is_some() {} }).await`
