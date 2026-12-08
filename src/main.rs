@@ -13,7 +13,7 @@ async fn main() {
     let (chat_tx, _) = broadcast::channel::<String>(15);
 
     // mpsc channel for multple producer (clients) to send cmds to single consumer (actor)
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(15);
+    let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(15);
 
     //spawn chat server for listening to commands
     tokio::spawn(run_chat_server(cmd_rx, chat_tx.clone(), watch_rcv.clone()));
