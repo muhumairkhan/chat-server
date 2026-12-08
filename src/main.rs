@@ -16,7 +16,7 @@ async fn main() {
     let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(15);
 
     //spawn chat server for listening to commands
-    tokio::spawn(run_chat_server(cmd_rx, chat_tx.clone()));
+    tokio::spawn(run_chat_server(cmd_rx, chat_tx.clone(), watch_rcv.clone()));
 
     println!("Server listening on: 127.0.0.1:8080");
     loop {

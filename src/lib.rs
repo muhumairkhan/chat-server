@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
+use tokio::select;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self, Sender};
 use tokio::sync::{mpsc, watch};
@@ -31,22 +32,42 @@ impl ChatClient {
 pub async fn run_chat_server(
     mut cmd_rcv: mpsc::Receiver<Command>,
     chat_tx: broadcast::Sender<String>,
+    mut watch_rcv: watch::Receiver<ServerState>,
 ) {
     loop {
-        // listen to commands sent by clients
-        match cmd_rcv.recv().await {
-            Some(cmd) => {
-                // handle command
-                match cmd {
-                    Command::Say { text } => {
-                        // send chat msg to all other client subscribers
-                        // of broadcast channel
-                        chat_tx.send(format!("{text}\n")).unwrap();
+        tokio::select! {
+            // listen to commands sent by clients
+            res1 = cmd_rcv.recv() => {
+                match res1 {
+                    Some(cmd) => {
+                        // handle command
+                        match cmd {
+                            Command::Say { text } => {
+                                // send chat msg to all other client subscribers
+                                // of broadcast channel
+                                chat_tx.send(format!("{text}\n")).unwrap();
+                            }
+                        }
+                    }
+
+                    None => {
+                        // no command received
                     }
                 }
             }
-            None => {
-                // no command received
+
+            // listent for ctrl + c to close connection
+            res2 = watch_rcv.changed() => {
+                match res2 {
+                    Ok(()) => {
+                        if *watch_rcv.borrow_and_update() == ServerState::ShutDown {
+                            println!("Chat server shutdown");
+                            break;
+                        }
+                    }
+                    // sender dropped: nobody can signal anymore, so leave
+                    Err(_) => break,
+                }
             }
         }
     }
