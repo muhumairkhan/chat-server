@@ -4,7 +4,7 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self, Sender};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ServerState {
@@ -12,9 +12,10 @@ pub enum ServerState {
     ShutDown,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Command {
     Say { text: String },
+    Count { reply: oneshot::Sender<usize> },
 }
 
 #[derive(Debug)]
@@ -25,6 +26,17 @@ pub struct ChatClient {
 impl ChatClient {
     async fn say(&self, text: String) {
         self.cmd_tx.send(Command::Say { text }).await.unwrap();
+    }
+
+    async fn get_count(&self) -> usize {
+        let (count_tx, count_rx) = oneshot::channel::<usize>();
+        self.cmd_tx
+            .send(Command::Count { reply: count_tx })
+            .await
+            .unwrap();
+
+        let count = count_rx.await.unwrap();
+        count
     }
 }
 
@@ -45,6 +57,10 @@ pub async fn run_chat_server(
                                 // send chat msg to all other client subscribers
                                 // of broadcast channel
                                 chat_tx.send(format!("{text}\n")).unwrap();
+                            },
+                            Command::Count { reply } => {
+                                // temporarily set as hardcoded value
+                                reply.send(3).unwrap();
                             }
                         }
                     }
@@ -98,6 +114,11 @@ pub async fn handle_client(
             // select doesnt cut incoming msg in half when subscriber sees new msg
             res1 =  line.next_line() => {
                 match res1 {
+                    Ok(Some(msg)) if &msg == "/count" => {
+                        let count = client.get_count().await;
+                        let res = format!("User count: {:?}\n",count);
+                        write_client(&mut write_half, &res).await.unwrap();
+                    },
                     Ok(Some(msg)) => {
                         // msg will be sent by actor when prompted by command
                         // sender.send(format!("{socket_addr}: {msg}\n")).unwrap();
