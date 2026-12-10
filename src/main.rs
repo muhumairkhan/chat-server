@@ -18,7 +18,7 @@ async fn main() {
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(15);
 
     //spawn chat server for listening to commands
-    tokio::spawn(run_chat_server(cmd_rx, chat_tx.clone(), watch_rcv.clone()));
+    tokio::spawn(run_chat_server(cmd_rx, chat_tx, watch_rcv));
 
     println!("Server listening on: {IP_ADDR}");
     loop {
@@ -28,10 +28,9 @@ async fn main() {
                 let (stream, socket_addr) = res1.unwrap();
                 println!("Accepted connection from {socket_addr}");
 
-                let watch_rcv2 = watch_rcv.clone();
                 let client = ChatClient { cmd_tx: cmd_tx.clone()};
 
-                tokio::spawn(handle_client(stream, socket_addr, chat_tx.clone(), watch_rcv2, client));
+                tokio::spawn(handle_client(stream, socket_addr, client));
             }
 
             res2 = tokio::signal::ctrl_c() => {

@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -14,8 +15,16 @@ pub enum ServerState {
 
 #[derive(Debug)]
 pub enum Command {
-    Say { text: String },
-    Count { reply: oneshot::Sender<usize> },
+    Say {
+        text: String,
+    },
+    Count {
+        reply: oneshot::Sender<usize>,
+    },
+    Join {
+        username: String,
+        join_tx: oneshot::Sender<(broadcast::Receiver<String>, watch::Receiver<ServerState>)>,
+    },
 }
 
 #[derive(Debug)]
@@ -38,6 +47,22 @@ impl ChatClient {
         let count = count_rx.await.unwrap();
         count
     }
+
+    async fn join(
+        &self,
+        username: String,
+    ) -> (broadcast::Receiver<String>, watch::Receiver<ServerState>) {
+        let (join_tx, join_rx) =
+            oneshot::channel::<(broadcast::Receiver<String>, watch::Receiver<ServerState>)>();
+
+        self.cmd_tx
+            .send(Command::Join { username, join_tx })
+            .await
+            .unwrap();
+
+        let (chat_tx, watch_tx) = join_rx.await.unwrap();
+        (chat_tx, watch_tx)
+    }
 }
 
 pub async fn run_chat_server(
@@ -45,6 +70,8 @@ pub async fn run_chat_server(
     chat_tx: broadcast::Sender<String>,
     mut watch_rcv: watch::Receiver<ServerState>,
 ) {
+    let mut users: HashSet<String> = HashSet::new();
+
     loop {
         tokio::select! {
             // listen to commands sent by clients
@@ -59,8 +86,25 @@ pub async fn run_chat_server(
                                 chat_tx.send(format!("{text}\n")).unwrap();
                             },
                             Command::Count { reply } => {
-                                // temporarily set as hardcoded value
-                                reply.send(3).unwrap();
+                                reply.send(users.len()).unwrap();
+                            },
+                            Command::Join { username, join_tx } => {
+                                //maintain userlist
+                                users.insert(username.clone());
+
+                                println!("Join says: {username}");
+
+                                //dbg!(chat_tx.clone());
+
+                                // write msg to all clients
+                                chat_tx.send(format!("{} joined..\n", username)).unwrap_or_else(|e| {
+                                    // fails to send for first client because there arent any receiver
+                                    println!("{:?}",e);
+                                    0
+                                });
+
+                                // return join_tx receiver and watch_rcv to handle_client
+                                join_tx.send((chat_tx.subscribe(), watch_rcv.clone())).unwrap();
                             }
                         }
                     }
@@ -91,8 +135,6 @@ pub async fn run_chat_server(
 pub async fn handle_client(
     stream: TcpStream,
     socket_addr: SocketAddr,
-    sender: Sender<String>,
-    mut watch_rcv: watch::Receiver<ServerState>,
     client: ChatClient,
 ) -> Result<(), ()> {
     println!(
@@ -100,10 +142,25 @@ pub async fn handle_client(
         std::thread::current().id()
     );
 
-    let mut subscriber = sender.subscribe();
-
     let (read_half, mut write_half) = stream.into_split();
     let mut line = BufReader::new(read_half).lines();
+
+    write_client(&mut write_half, "Enter your username to join. \n")
+        .await
+        .unwrap();
+
+    let username = match line.next_line().await.unwrap() {
+        Some(text) => {
+            if text == "" {
+                String::from("Anon")
+            } else {
+                text
+            }
+        }
+        None => String::from("Anon"),
+    };
+
+    let (mut chat_rcv, mut watch_rcv) = client.join(username).await;
 
     loop {
         // tokio select:
@@ -138,7 +195,7 @@ pub async fn handle_client(
 
             // or user receives msg via subscriber to main channel
             // Do not `.await` here; `tokio::select!` expects an unpolled `Future`, not its resolved output.
-            res2 =  subscriber.recv() => {
+            res2 =  chat_rcv.recv() => {
                 match res2 {
                     Ok(msg) => {
                         //println!("New msg: {msg}");
