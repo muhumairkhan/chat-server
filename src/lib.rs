@@ -92,10 +92,6 @@ pub async fn run_chat_server(
                                 //maintain userlist
                                 users.insert(username.clone());
 
-                                println!("Join says: {username}");
-
-                                //dbg!(chat_tx.clone());
-
                                 // write msg to all clients
                                 chat_tx.send(format!("{} joined..\n", username)).unwrap_or_else(|e| {
                                     // fails to send for first client because there arent any receiver
