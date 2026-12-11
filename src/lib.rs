@@ -95,10 +95,6 @@ impl ChatClient {
         let (chat_tx, watch_tx, id) = join_rx.await.unwrap();
         (chat_tx, watch_tx, id)
     }
-
-    // async fn leave(&self, id: u64) {
-    //     self.cmd_tx.send(Command::Leave { id }).await.unwrap();
-    // }
 }
 
 pub async fn run_chat_server(
