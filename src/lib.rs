@@ -30,6 +30,26 @@ pub enum Command {
             u64,
         )>,
     },
+    Leave {
+        id: u64,
+    },
+}
+
+#[derive(Debug)]
+struct LeaveGuard {
+    id: u64,
+    cmd_tx: mpsc::Sender<Command>,
+}
+
+impl Drop for LeaveGuard {
+    fn drop(&mut self) {
+        let id = self.id;
+
+        let tx = self.cmd_tx.clone();
+        tokio::spawn(async move {
+            tx.send(Command::Leave { id }).await.unwrap();
+        });
+    }
 }
 
 #[derive(Debug)]
@@ -75,6 +95,10 @@ impl ChatClient {
         let (chat_tx, watch_tx, id) = join_rx.await.unwrap();
         (chat_tx, watch_tx, id)
     }
+
+    // async fn leave(&self, id: u64) {
+    //     self.cmd_tx.send(Command::Leave { id }).await.unwrap();
+    // }
 }
 
 pub async fn run_chat_server(
@@ -120,6 +144,14 @@ pub async fn run_chat_server(
 
                                 // return join_tx receiver and watch_rcv to handle_client
                                 join_tx.send((chat_tx.subscribe(), watch_rcv.clone(), id)).unwrap();
+                            },
+                            Command::Leave { id } => {
+                                let Some(username) = users.get(&id) else {
+                                    println!("Username not found");
+                                    return ();
+                                };
+
+                                chat_tx.send(format!("{} left..\n", username)).unwrap();
                             }
                         }
                     }
@@ -176,6 +208,12 @@ pub async fn handle_client(
     };
 
     let (mut chat_rcv, mut watch_rcv, id) = client.join(username).await;
+
+    // Leave guard for detecting when client's loop breaks/ends
+    let guard = LeaveGuard {
+        id,
+        cmd_tx: client.cmd_tx.clone(),
+    };
 
     loop {
         // tokio select:
