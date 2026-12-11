@@ -1,6 +1,7 @@
 use chat_server::{ChatClient, Command, ServerState, handle_client, run_chat_server};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
+use tokio::task::JoinSet;
 
 const IP_ADDR: &str = "127.0.0.1:8080";
 
@@ -18,7 +19,9 @@ async fn main() {
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(15);
 
     //spawn chat server for listening to commands
-    tokio::spawn(run_chat_server(cmd_rx, chat_tx, watch_rcv));
+    let actor = tokio::spawn(run_chat_server(cmd_rx, chat_tx, watch_rcv));
+
+    let mut clients = JoinSet::new();
 
     println!("Server listening on: {IP_ADDR}");
     loop {
@@ -30,7 +33,10 @@ async fn main() {
 
                 let client = ChatClient { cmd_tx: cmd_tx.clone()};
 
-                tokio::spawn(handle_client(stream, client));
+                //let set = tokio::join!::new();
+
+                
+                clients.spawn(handle_client(stream, client));
             }
 
             res2 = tokio::signal::ctrl_c() => {
@@ -44,7 +50,24 @@ async fn main() {
             }
 
         }
+    } 
+
+    // stop accepting ew connections, get refused instead of queued
+    drop(listener);
+
+    // wait for every client task to finish, but never longer than 5 seconds
+    let drained = tokio::time::timeout(tokio::time::Duration::from_secs(5), async {
+        while clients.join_next().await.is_some() {}
+    })
+    .await;
+
+    if drained.is_err() {
+        println!("Timed out, aborting {} client)", clients.len());
+        clients.abort_all();
     }
+
+    // clients are done, so now wait for the actor to finish
+    let _ = actor.await;
 }
 
 // // // ISSUE: goodbye reaches only one client on Ctrl+C.
