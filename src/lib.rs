@@ -17,13 +17,18 @@ pub enum ServerState {
 pub enum Command {
     Say {
         text: String,
+        id: u64,
     },
     Count {
         reply: oneshot::Sender<usize>,
     },
     Join {
         username: String,
-        join_tx: oneshot::Sender<(broadcast::Receiver<String>, watch::Receiver<ServerState>)>,
+        join_tx: oneshot::Sender<(
+            broadcast::Receiver<String>,
+            watch::Receiver<ServerState>,
+            u64,
+        )>,
     },
 }
 
@@ -33,8 +38,8 @@ pub struct ChatClient {
 }
 
 impl ChatClient {
-    async fn say(&self, text: String) {
-        self.cmd_tx.send(Command::Say { text }).await.unwrap();
+    async fn say(&self, text: String, id: u64) {
+        self.cmd_tx.send(Command::Say { text, id }).await.unwrap();
     }
 
     async fn get_count(&self) -> usize {
@@ -51,17 +56,24 @@ impl ChatClient {
     async fn join(
         &self,
         username: String,
-    ) -> (broadcast::Receiver<String>, watch::Receiver<ServerState>) {
-        let (join_tx, join_rx) =
-            oneshot::channel::<(broadcast::Receiver<String>, watch::Receiver<ServerState>)>();
+    ) -> (
+        broadcast::Receiver<String>,
+        watch::Receiver<ServerState>,
+        u64,
+    ) {
+        let (join_tx, join_rx) = oneshot::channel::<(
+            broadcast::Receiver<String>,
+            watch::Receiver<ServerState>,
+            u64,
+        )>();
 
         self.cmd_tx
             .send(Command::Join { username, join_tx })
             .await
             .unwrap();
 
-        let (chat_tx, watch_tx) = join_rx.await.unwrap();
-        (chat_tx, watch_tx)
+        let (chat_tx, watch_tx, id) = join_rx.await.unwrap();
+        (chat_tx, watch_tx, id)
     }
 }
 
@@ -70,7 +82,7 @@ pub async fn run_chat_server(
     chat_tx: broadcast::Sender<String>,
     mut watch_rcv: watch::Receiver<ServerState>,
 ) {
-    let mut users: HashSet<String> = HashSet::new();
+    let mut users: HashMap<u64, String> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -80,17 +92,24 @@ pub async fn run_chat_server(
                     Some(cmd) => {
                         // handle command
                         match cmd {
-                            Command::Say { text } => {
+                            Command::Say { text, id } => {
                                 // send chat msg to all other client subscribers
                                 // of broadcast channel
-                                chat_tx.send(format!("{text}\n")).unwrap();
+
+                                let Some(username) = users.get(&id) else {
+                                    println!("Username not found");
+                                    return ();
+                                };
+
+                                chat_tx.send(format!("{username}: {text}\n")).unwrap();
                             },
                             Command::Count { reply } => {
                                 reply.send(users.len()).unwrap();
                             },
                             Command::Join { username, join_tx } => {
                                 //maintain userlist
-                                users.insert(username.clone());
+                                let id: u64 = (users.len()+1).try_into().unwrap();
+                                users.insert(id, username.clone());
 
                                 // write msg to all clients
                                 chat_tx.send(format!("{} joined..\n", username)).unwrap_or_else(|e| {
@@ -100,7 +119,7 @@ pub async fn run_chat_server(
                                 });
 
                                 // return join_tx receiver and watch_rcv to handle_client
-                                join_tx.send((chat_tx.subscribe(), watch_rcv.clone())).unwrap();
+                                join_tx.send((chat_tx.subscribe(), watch_rcv.clone(), id)).unwrap();
                             }
                         }
                     }
@@ -156,7 +175,7 @@ pub async fn handle_client(
         None => String::from("Anon"),
     };
 
-    let (mut chat_rcv, mut watch_rcv) = client.join(username).await;
+    let (mut chat_rcv, mut watch_rcv, id) = client.join(username).await;
 
     loop {
         // tokio select:
@@ -179,7 +198,7 @@ pub async fn handle_client(
                         // send Say command defined via mpsc Sender
                         // defined inside ChatClient struct
                         // will be received by actor (cmd_rcv)
-                        client.say(format!("{socket_addr}: {msg}\n")).await;
+                        client.say(format!("{msg}"), id).await;
                     }
                     Ok(None) => break, // Client closed connection (0 bytes)
                     Err(e) => {
