@@ -1,4 +1,4 @@
-use std::collections::{HashMap};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -142,12 +142,10 @@ pub async fn run_chat_server(
                                 join_tx.send((chat_tx.subscribe(), watch_rcv.clone(), id)).unwrap();
                             },
                             Command::Leave { id } => {
-                                let Some(username) = users.get(&id) else {
-                                    println!("Username not found");
-                                    return ();
-                                };
-
-                                chat_tx.send(format!("{} left..\n", username)).unwrap();
+                                // remove user from HashMap
+                                if let Some(username) = users.remove(&id) {
+                                    chat_tx.send(format!("{} left..\n", username)).unwrap();
+                                }
                             }
                         }
                     }
@@ -175,10 +173,7 @@ pub async fn run_chat_server(
     }
 }
 
-pub async fn handle_client(
-    stream: TcpStream,
-    client: ChatClient,
-) -> Result<(), ()> {
+pub async fn handle_client(stream: TcpStream, client: ChatClient) -> Result<(), ()> {
     println!(
         "New connection on thread: {:?}...",
         std::thread::current().id()
