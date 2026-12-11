@@ -41,11 +41,7 @@ async fn main() {
 
             res2 = tokio::signal::ctrl_c() => {
                 res2.unwrap();
-
                 watch_tx.send(ServerState::ShutDown).unwrap();
-                println!("Server shutting down..");
-                //allow all clients to receive msg
-                tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
                 break;
             }
 
