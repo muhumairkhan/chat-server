@@ -47,7 +47,7 @@ impl Drop for LeaveGuard {
 
         let tx = self.cmd_tx.clone();
         tokio::spawn(async move {
-            tx.send(Command::Leave { id }).await.unwrap();
+            let _ = tx.send(Command::Leave { id }).await;
         });
     }
 }

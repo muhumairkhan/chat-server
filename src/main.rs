@@ -32,9 +32,6 @@ async fn main() {
                 println!("Accepted connection from {socket_addr}");
 
                 let client = ChatClient { cmd_tx: cmd_tx.clone()};
-
-                //let set = tokio::join!::new();
-
                 
                 clients.spawn(handle_client(stream, client));
             }
@@ -65,11 +62,3 @@ async fn main() {
     // clients are done, so now wait for the actor to finish
     let _ = actor.await;
 }
-
-// // // ISSUE: goodbye reaches only one client on Ctrl+C.
-// // // CAUSE: after `watch_tx.send(...)`, `main` breaks and returns, so the runtime
-// // //        shuts down and cancels all spawned client tasks, some before they write.
-// // // CONFIRM: add `sleep(1s)` before returning from main (diagnosis only, not a fix).
-// // // FIX: keep tasks in a `JoinSet` (`set.spawn(handle_client(..))`), then after the
-// // //      loop wait for them, with a timeout so one stuck client can't hang shutdown:
-// // //      `timeout(Duration::from_secs(5), async { while set.join_next().await.is_some() {} }).await`
