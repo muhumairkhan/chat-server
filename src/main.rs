@@ -30,7 +30,7 @@ async fn main() {
 
                 let client = ChatClient { cmd_tx: cmd_tx.clone()};
 
-                tokio::spawn(handle_client(stream, socket_addr, client));
+                tokio::spawn(handle_client(stream, client));
             }
 
             res2 = tokio::signal::ctrl_c() => {
